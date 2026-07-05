@@ -13,6 +13,7 @@ import { analyticsToolDefs } from './tools/analytics.js';
 import { staffToolDefs } from './tools/staff.js';
 import { campaignToolDefs } from './tools/campaign.js';
 import { usageToolDefs } from './tools/usage.js';
+import { assertBulkLimit } from './guards.js';
 
 const API_URL = process.env.X_HARNESS_API_URL ?? 'http://localhost:8787';
 const API_KEY = process.env.X_HARNESS_API_KEY ?? '';
@@ -52,6 +53,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         });
         break;
       case 'create_thread':
+        assertBulkLimit('create_thread', a.texts);
         result = await client.post('/api/posts/thread', { xAccountId: a.xAccountId, texts: a.texts });
         break;
       case 'get_post_history':
@@ -101,6 +103,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         result = await client.get(`/api/followers/following?xAccountId=${a.xAccountId}`);
         break;
       case 'send_dm':
+        assertBulkLimit('send_dm', a.participantId);
         result = await client.post('/api/dm/send', {
           xAccountId: a.xAccountId,
           participantId: a.participantId,
