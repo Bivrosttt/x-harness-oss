@@ -2,9 +2,28 @@ import type { Context, Next } from 'hono';
 import { getStaffMemberByApiKey, updateStaffLastLogin } from '@x-harness/db';
 import type { Env } from '../index.js';
 
+/**
+ * Whether a request path may skip authentication.
+ *
+ * Note: /api/followers/search and /api/engagement-gates/:id/repliers are
+ * intentionally NOT public — they expose follower/participant PII and require
+ * auth. Only the end-user verify flow (called by LP visitors) stays public;
+ * it is abuse-limited separately.
+ */
+export function isPublicPath(path: string): boolean {
+  return (
+    path === '/api/health' ||
+    path === '/webhook/xaa' ||
+    path === '/api/users/search' ||
+    path === '/setup' ||
+    path.startsWith('/api/tokens/') ||
+    /^\/api\/engagement-gates\/[^/]+\/verify$/.test(path)
+  );
+}
+
 export async function authMiddleware(c: Context<Env>, next: Next): Promise<Response | void> {
   const path = new URL(c.req.url).pathname;
-  if (path === '/api/health' || path === '/webhook/xaa' || path === '/api/followers/search' || path === '/api/users/search' || path === '/setup' || path.startsWith('/api/tokens/') || path.match(/^\/api\/engagement-gates\/[^/]+\/(verify|repliers)$/)) {
+  if (isPublicPath(path)) {
     return next();
   }
 

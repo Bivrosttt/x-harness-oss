@@ -76,7 +76,8 @@ followers.get('/api/users/search', async (c) => {
   }
 });
 
-// Public search endpoint — no auth required (called from LIFF browser)
+// Search stored followers by username/display_name. Auth required — this
+// returns follower PII (username/display_name/profile image/x_user_id).
 followers.get('/api/followers/search', async (c) => {
   const q = (c.req.query('q') ?? '').trim();
   const limit = Math.min(Number(c.req.query('limit') ?? '5'), 20);
