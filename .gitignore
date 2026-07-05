@@ -8,3 +8,8 @@ out/
 *.tsbuildinfo
 .vercel/
 packages/mcp/dist/
+
+# local secrets (never commit)
+.env
+.env.local
+.env.*.local
