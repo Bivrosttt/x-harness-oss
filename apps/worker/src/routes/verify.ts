@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { getEngagementGateById, getDeliveredUserIds, getXAccounts, createDelivery, incrementApiUsage } from '@x-harness/db';
 import type { Env } from '../index.js';
 import { EngagementCache, checkConditions } from '../services/reply-trigger-cache.js';
+import { checkVerifyRateLimit, verifyRateLimitKey } from '../services/rate-limit.js';
 import { XClient } from '@x-harness/x-sdk';
 
 const verify = new Hono<Env>();
@@ -283,6 +284,20 @@ verify.get('/api/engagement-gates/:id/verify', async (c) => {
   if (!gate.is_active) return c.json({ success: false, error: 'This gate is no longer active' }, 400);
   if (gate.expires_at && new Date(gate.expires_at).getTime() <= Date.now()) {
     return c.json({ success: false, error: 'This gate has expired' }, 400);
+  }
+
+  // Abuse guard: this endpoint is unauthenticated by design (LP visitors call
+  // it) but has DB write side effects (createDelivery) plus X API cost. Knowing
+  // a gate_id is enough to hammer it, so throttle per (gate, caller) in a fixed
+  // window. Key by client IP here; the username is attacker-controlled and not
+  // a trustworthy identity.
+  const clientIp = c.req.header('CF-Connecting-IP');
+  const rateLimit = await checkVerifyRateLimit(c.env.DB, gateId, verifyRateLimitKey(clientIp));
+  if (!rateLimit.allowed) {
+    return c.json(
+      { success: false, error: 'Too many attempts. Please wait a moment and try again.' },
+      429,
+    );
   }
 
   const deliveredIds = await getDeliveredUserIds(c.env.DB, gateId);
