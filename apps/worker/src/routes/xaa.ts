@@ -5,7 +5,7 @@ import type { Env } from '../index.js';
 const xaa = new Hono<Env>();
 
 // Helper: compute HMAC-SHA256 using Web Crypto API
-async function hmacSha256(key: string, data: string): Promise<string> {
+export async function hmacSha256(key: string, data: string): Promise<string> {
   const encoder = new TextEncoder();
   const cryptoKey = await crypto.subtle.importKey(
     'raw',
@@ -16,6 +16,16 @@ async function hmacSha256(key: string, data: string): Promise<string> {
   );
   const sig = await crypto.subtle.sign('HMAC', cryptoKey, encoder.encode(data));
   return `sha256=${btoa(String.fromCharCode(...new Uint8Array(sig)))}`;
+}
+
+// Constant-time string comparison to avoid timing side channels on signatures.
+export function timingSafeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
 }
 
 // GET /webhook/xaa — CRC challenge response (called by X to verify the webhook URL)
@@ -42,9 +52,31 @@ xaa.get('/webhook/xaa', async (c) => {
 // X posts event payloads here. Must respond with 200 within 10 seconds.
 // This endpoint must NOT require auth — X calls it without any API key.
 xaa.post('/webhook/xaa', async (c) => {
+  // X signs the raw request body with HMAC-SHA256 (consumer_secret) and sends
+  // it in x-twitter-webhooks-signature as "sha256=<base64>". Verify it before
+  // trusting the payload. Mirrors the CRC GET handler's secret-resolution path.
+  const signature = c.req.header('x-twitter-webhooks-signature');
+  if (!signature) {
+    return c.json({ success: false, error: 'Missing signature' }, 401);
+  }
+
+  const accounts = await getXAccounts(c.env.DB);
+  const account = accounts[0] ?? null;
+  if (!account || !account.consumer_secret) {
+    return c.json({ success: false, error: 'No active X account with consumer_secret configured' }, 500);
+  }
+
+  // Read the raw body once: HMAC must run over the exact bytes X signed, so we
+  // hash the text and parse the same text (c.req.json would re-read the stream).
+  const rawBody = await c.req.text();
+  const expected = await hmacSha256(account.consumer_secret, rawBody);
+  if (!timingSafeEqual(signature, expected)) {
+    return c.json({ success: false, error: 'Invalid signature' }, 401);
+  }
+
   let body: Record<string, unknown>;
   try {
-    body = await c.req.json<Record<string, unknown>>();
+    body = JSON.parse(rawBody) as Record<string, unknown>;
   } catch {
     return c.json({ success: false, error: 'Invalid JSON body' }, 400);
   }
